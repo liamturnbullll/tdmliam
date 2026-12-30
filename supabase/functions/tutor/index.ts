@@ -51,10 +51,16 @@ async function join(db: SupabaseClient, input: { code?: unknown; email?: unknown
   // Claim the code first, so two requests can't both use it.
   const now = new Date().toISOString();
   const claim = await db.from('tutor_invites').update({ used_at: now, used_by: email })
-    .eq('code_hash', hash).is('used_at', null).gt('expires_at', now).select('code_hash');
+    .eq('code_hash', hash).is('used_at', null).gt('expires_at', now).select('email');
   if (claim.error) return fail(500, 'server');
   if (!claim.data.length) return fail(403, 'bad_invite');
   const release = () => db.from('tutor_invites').update({ used_at: null, used_by: null }).eq('code_hash', hash);
+
+  const reservedFor = claim.data[0].email;
+  if (reservedFor && reservedFor !== email) {
+    await release();
+    return fail(400, 'bad_request');
+  }
 
   const created = await db.auth.admin.createUser({ email, password, email_confirm: true });
   if (created.error) {
