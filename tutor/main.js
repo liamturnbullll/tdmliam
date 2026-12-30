@@ -3,11 +3,10 @@ import ICON from './assets/icon.png';
 
 // The project URL and publishable key are public by design. What protects the
 // handbook is the member list and row level security in the database.
-const URL_BASE = import.meta.env.VITE_SUPABASE_URL || 'https://ligsxiukkshuynwgghhq.supabase.co';
-const KEY = import.meta.env.VITE_SUPABASE_KEY || 'sb_publishable__zRyOzAEtdD8attKxwAizg_8zLgOEPo';
+const URL_BASE = import.meta.env.VITE_SUPABASE_URL || 'https://olmdtrgrutbnwovfedyr.supabase.co';
+const KEY = import.meta.env.VITE_SUPABASE_KEY || 'sb_publishable_slw1udspdwcLHPUpeLPYUw_ORaGgl0d';
 
-// Own storage key: the Equipment Hub shares this origin and project, and would
-// otherwise pick up the trainee's session.
+// Separate Supabase project from the Equipment Hub, which shares this origin.
 const supabase = createClient(URL_BASE, KEY, { auth: { storageKey: 'wbak-tutor-auth' } });
 
 const $ = id => document.getElementById(id);
@@ -94,12 +93,52 @@ async function open(session) {
   show('chat');
 }
 
+// An invite link (#invite=code) turns the sign-in form into "choose a password".
+let invite = new URLSearchParams(location.hash.slice(1)).get('invite');
+function paintLogin() {
+  $('login-title').textContent = invite ? 'Set up your login' : 'Sign in';
+  $('enter').textContent = invite ? 'Create login' : 'Sign in';
+  $('pass-label').textContent = invite ? 'Choose a password (8 characters or more)' : 'Password';
+  $('pass').autocomplete = invite ? 'new-password' : 'current-password';
+  $('login-note').textContent = invite ? "Next time, just sign in with this email and password." : 'No login, or forgotten your password? Ask your manager.';
+}
+const JOIN_ERRORS = {
+  bad_invite: 'This invite link has been used or has expired. If you already set up your login, sign in below. If not, ask your manager for a new link.',
+  email_exists: 'That email already has a login. Sign in below.',
+  weak_password: 'Choose a password that is harder to guess, with 8 characters or more.',
+  bad_request: 'Check the email address and try again.'
+};
+async function join(email, password) {
+  const r = await fetch(URL_BASE + '/functions/v1/tutor', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', apikey: KEY },
+    body: JSON.stringify({ join: { code: invite, email, password } })
+  }).catch(() => null);
+  if (r?.ok) return null;
+  return (await r?.json().catch(() => null))?.error || 'server';
+}
+function leaveInvite() {
+  invite = null;
+  history.replaceState(null, '', location.pathname);
+  paintLogin();
+}
+
 $('login').addEventListener('submit', async e => {
   e.preventDefault();
   $('login-error').textContent = '';
   $('enter').disabled = true;
+  const email = $('email').value.trim().toLowerCase();
+  const password = $('pass').value;
   try {
-    const { data, error } = await supabase.auth.signInWithPassword({ email: $('email').value.trim(), password: $('pass').value });
+    if (invite) {
+      const problem = await join(email, password);
+      if (problem === 'bad_invite' || problem === 'email_exists' || !problem) leaveInvite();
+      if (problem) {
+        $('login-error').textContent = JOIN_ERRORS[problem] || 'Could not set up your login. Try again in a minute.';
+        return;
+      }
+    }
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
     if (error) {
       $('login-error').textContent = error.code === 'invalid_credentials' ? 'Wrong email or password.' : 'Could not sign in. Try again in a minute.';
     } else {
@@ -286,4 +325,5 @@ $('reset').addEventListener('click', () => {
   greet();
 });
 
+paintLogin();
 supabase.auth.getSession().then(({ data: { session } }) => session ? open(session) : show('login'));

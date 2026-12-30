@@ -1,7 +1,9 @@
 // WBAK Tutor: answers a signed-in member's question from the handbook.
 // Holds the Claude API key, so the browser never sees it.
+// Deployed with verify_jwt off: joining has no session yet, and every other
+// request is checked against Supabase Auth and the member list below.
 import Anthropic from 'npm:@anthropic-ai/sdk@1.25.0';
-import { createClient } from 'npm:@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 
 const DAILY_LIMIT = 200;
 const MAX_TURNS = 24;
@@ -36,11 +38,47 @@ function readMessages(input: unknown): Anthropic.Beta.BetaMessageParam[] | null 
   return messages.at(-1)?.role === 'user' ? messages : null;
 }
 
+// Turns a one-time invite code into an account on the member list.
+async function join(db: SupabaseClient, input: { code?: unknown; email?: unknown; password?: unknown }) {
+  const { code, password } = input;
+  const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
+  if (typeof code !== 'string' || !code || !/^\S+@\S+\.\S+$/.test(email)) return fail(400, 'bad_request');
+  if (typeof password !== 'string' || password.length < 8 || password.length > 72) return fail(400, 'weak_password');
+
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
+  const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+  // Claim the code first, so two requests can't both use it.
+  const now = new Date().toISOString();
+  const claim = await db.from('tutor_invites').update({ used_at: now, used_by: email })
+    .eq('code_hash', hash).is('used_at', null).gt('expires_at', now).select('code_hash');
+  if (claim.error) return fail(500, 'server');
+  if (!claim.data.length) return fail(403, 'bad_invite');
+  const release = () => db.from('tutor_invites').update({ used_at: null, used_by: null }).eq('code_hash', hash);
+
+  const created = await db.auth.admin.createUser({ email, password, email_confirm: true });
+  if (created.error) {
+    await release();
+    const known = ['email_exists', 'weak_password'].find((c) => c === created.error.code);
+    return fail(known ? 400 : 500, known ?? 'server');
+  }
+  const added = await db.from('tutor_members').upsert({ email });
+  if (added.error) {
+    await db.auth.admin.deleteUser(created.data.user.id);
+    await release();
+    return fail(500, 'server');
+  }
+  return Response.json({ ok: true }, { headers: cors });
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
   if (req.method !== 'POST') return fail(405, 'method');
 
   const db = createClient(Deno.env.get('SUPABASE_URL')!, adminKey(), { auth: { persistSession: false } });
+
+  const input = await req.json().catch(() => null);
+  if (input?.join) return join(db, input.join);
 
   const token = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
   if (!token) return fail(401, 'signed_out');
@@ -51,7 +89,7 @@ Deno.serve(async (req) => {
   if (member.error) return fail(500, 'server');
   if (!member.data) return fail(403, 'not_member');
 
-  const messages = readMessages((await req.json().catch(() => null))?.messages);
+  const messages = readMessages(input?.messages);
   if (!messages) return fail(400, 'bad_request');
 
   const content = await db.from('tutor_content').select('key, body').in('key', ['instructions', 'handbook']);

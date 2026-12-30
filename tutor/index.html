@@ -25,12 +25,12 @@
 <main class="wrap">
   <section id="v-login" class="hide">
     <form class="panel login" id="login">
-      <h2>Sign in</h2>
+      <h2 id="login-title">Sign in</h2>
       <div><label for="email">Email</label><input id="email" type="email" autocomplete="username" required></div>
-      <div><label for="pass">Password</label><input id="pass" type="password" autocomplete="current-password" required></div>
+      <div><label for="pass" id="pass-label">Password</label><input id="pass" type="password" autocomplete="current-password" required></div>
       <p class="bad" id="login-error" role="alert"></p>
       <button class="btn" id="enter" type="submit">Sign in</button>
-      <p class="note">No login, or forgotten your password? Ask your manager.</p>
+      <p class="note" id="login-note">No login, or forgotten your password? Ask your manager.</p>
     </form>
   </section>
   <section id="v-chat" class="hide">
